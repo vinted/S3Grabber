@@ -1,7 +1,7 @@
 version: '3'
 services:
   minio2:
-    image: minio/minio:RELEASE.2022-05-03T20-36-08Z
+    image: quay.io/thanos/minio:RELEASE.2022-03-14T18-25-24Z
     environment:
       MINIO_ACCESS_KEY: foobar
       MINIO_SECRET_KEY: foobardd
@@ -10,7 +10,7 @@ services:
     volumes:
       - data2:/data
   minio1:
-    image: minio/minio:RELEASE.2022-05-03T20-36-08Z
+    image: quay.io/thanos/minio:RELEASE.2022-03-14T18-25-24Z
     environment:
       MINIO_ACCESS_KEY: foobar
       MINIO_SECRET_KEY: foobardd

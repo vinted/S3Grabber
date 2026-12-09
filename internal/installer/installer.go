@@ -175,7 +175,7 @@ func newInstaller(name string, bm *downloader.BucketManager, commands []string, 
 		installInto:             installInto,
 		bucketPath:              bucketPath,
 		shellCmd:                shellCmd,
-		logger:                  logger,
+		logger:                  log.With(logger, "name", name),
 		timeout:                 timeout,
 		extracter:               extracter,
 	}
@@ -199,42 +199,74 @@ func IsEmptyDir(dir string) (bool, error) {
 	return false, err
 }
 
-func (i *Installer) Install(ctx context.Context) (attemptedInstall bool, rerr error) {
-	isEmpty, err := IsEmptyDir(i.installInto)
-	if err != nil {
-		_ = level.Debug(i.logger).Log("msg", "failed to check if dir is empty", "err", err.Error(), "dir", i.installInto)
-	}
+type installStats struct {
+	lastModTime       time.Duration
+	missingFilesCheck time.Duration
+	extractFiles      time.Duration
+	runCommands       time.Duration
+}
 
-	doInstall := false
+func (i *Installer) Install(ctx context.Context) (attemptedInstall bool, rerr error) {
+	var (
+		stats     installStats
+		doInstall bool
+	)
+
+	defer func() {
+		var tookArgs = []interface{}{
+			"took.lastModTime", stats.lastModTime.Seconds(),
+			"took.missingFilesCheck", stats.missingFilesCheck.Seconds(),
+			"took.extractFiles", stats.extractFiles.Seconds(),
+			"took.runCommands", stats.runCommands.Seconds(),
+		}
+
+		if rerr == nil {
+			var msg = "no installing needed"
+			if attemptedInstall {
+				msg = "installing succeeded"
+			}
+
+			_ = level.Info(i.logger).Log(append([]interface{}{"msg", msg}, tookArgs...)...)
+			return
+		}
+		_ = level.Error(i.logger).Log(append([]interface{}{"msg", "installing failed", "err", rerr.Error()}, tookArgs...)...)
+	}()
+
+	isEmpty, _ := IsEmptyDir(i.installInto)
 	if isEmpty {
-		_ = level.Debug(i.logger).Log("msg", "executing installation because the provided dir is empty", "dir", i.installInto)
 		doInstall = true
 	}
 
+	start := time.Now()
 	bucketIndex, err := i.checkLastModTime(ctx, i.installInto)
+	stats.lastModTime = time.Since(start)
+
 	if err != nil && !errors.Is(err, ErrNoUpdate) {
 		return false, err
 	} else if err == nil {
-		_ = level.Debug(i.logger).Log("msg", "executing installation because we have found an update", "dir", i.installInto, "path", i.bucketPath)
 		doInstall = true
 	}
 
 	// If we are not going to install, check if there are files that are present locally but missing remotely in any of the buckets and remove them
 	if !doInstall {
+		start = time.Now()
 		missingLocalFiles, err := i.extracter.checkMissingFiles(ctx)
+		stats.missingFilesCheck = time.Since(start)
+
 		if err != nil {
-			_ = level.Error(i.logger).Log("msg", "failed to check for missing files", "err", err.Error(), "dir", i.installInto)
 			return false, fmt.Errorf("checking for missing files: %w", err)
 		} else if len(missingLocalFiles) > 0 {
 			var errs error
 			for _, localFile := range missingLocalFiles {
-				_ = level.Debug(i.logger).Log("msg", "removing local files that are missing on remote", "file", localFile)
 				if err := os.Remove(localFile); err != nil {
 					errs = multierror.Append(errs, fmt.Errorf("removing missing local file %s: %w", localFile, err))
 					continue
 				}
 			}
-			return true, errs
+			if errs != nil {
+				return true, fmt.Errorf("removing local files that are missing on remote: %w", errs)
+			}
+			return true, nil
 		}
 	}
 
@@ -242,11 +274,15 @@ func (i *Installer) Install(ctx context.Context) (attemptedInstall bool, rerr er
 		return false, nil
 	}
 
+	start = time.Now()
 	attempted, err := i.extracter.extractFiles(ctx, bucketIndex)
+	stats.extractFiles = time.Since(start)
+
 	if err != nil {
 		return attempted, fmt.Errorf("extracting files: %w", err)
 	}
 
+	start = time.Now()
 	// Execute each command one by one.
 	for _, cmd := range i.commands {
 		var stdout bytes.Buffer
@@ -259,6 +295,8 @@ func (i *Installer) Install(ctx context.Context) (attemptedInstall bool, rerr er
 			return true, fmt.Errorf("executing '%s': %w (stdout %s, stderr %s)", cmd, err, stdout.String(), stderr.String())
 		}
 	}
+	stats.runCommands = time.Since(start)
+
 	return true, nil
 }
 

@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -83,7 +84,7 @@ func TestExtractTarGz_WithoutPrefix(t *testing.T) {
 	archive := createTestTarGz(t, archiveFiles)
 
 	// Extract without prefix (should remove all existing files)
-	err := installer.ExtractTarGz(log.NewNopLogger(), "test", tmpDir, "", archive)
+	err := installer.ExtractTarGz(context.Background(), log.NewNopLogger(), "test", tmpDir, "", archive)
 	require.NoError(t, err)
 
 	// Verify: Only files from archive should exist
@@ -113,7 +114,7 @@ func TestExtractTarGz_WithPrefix(t *testing.T) {
 	archive := createTestTarGz(t, archiveFiles)
 
 	// Extract with "monitoring." prefix (should only remove monitoring.* files)
-	err := installer.ExtractTarGz(log.NewNopLogger(), "test", tmpDir, "monitoring.", archive)
+	err := installer.ExtractTarGz(context.Background(), log.NewNopLogger(), "test", tmpDir, "monitoring.", archive)
 	require.NoError(t, err)
 
 	// Verify: monitoring.* files replaced, others preserved
@@ -141,7 +142,7 @@ func TestExtractTarGz_WithPrefix_NoMatchingFiles(t *testing.T) {
 	archive := createTestTarGz(t, archiveFiles)
 
 	// Extract with "monitoring." prefix (no matching files to remove)
-	err := installer.ExtractTarGz(log.NewNopLogger(), "test", tmpDir, "monitoring.", archive)
+	err := installer.ExtractTarGz(context.Background(), log.NewNopLogger(), "test", tmpDir, "monitoring.", archive)
 	require.NoError(t, err)
 
 	// Verify: All existing files preserved + new file added
@@ -164,7 +165,7 @@ func TestExtractTarGz_EmptyDirectory(t *testing.T) {
 	archive := createTestTarGz(t, archiveFiles)
 
 	// Extract into empty directory
-	err := installer.ExtractTarGz(log.NewNopLogger(), "test", tmpDir, "", archive)
+	err := installer.ExtractTarGz(context.Background(), log.NewNopLogger(), "test", tmpDir, "", archive)
 	require.NoError(t, err)
 
 	// Verify: Files extracted successfully
@@ -193,7 +194,7 @@ func TestExtractTarGz_WithPrefix_MultiplePatterns(t *testing.T) {
 		archive := createTestTarGz(t, archiveFiles)
 
 		// Extract with "svc-x." prefix
-		err := installer.ExtractTarGz(log.NewNopLogger(), "test", tmpDir, "svc-x.", archive)
+		err := installer.ExtractTarGz(context.Background(), log.NewNopLogger(), "test", tmpDir, "svc-x.", archive)
 		require.NoError(t, err)
 
 		// Verify
@@ -222,7 +223,7 @@ func TestExtractTarGz_WithPrefix_MultiplePatterns(t *testing.T) {
 		archive := createTestTarGz(t, archiveFiles)
 
 		// Extract with "app." prefix
-		err := installer.ExtractTarGz(log.NewNopLogger(), "test", tmpDir, "app.", archive)
+		err := installer.ExtractTarGz(context.Background(), log.NewNopLogger(), "test", tmpDir, "app.", archive)
 		require.NoError(t, err)
 
 		// Verify
@@ -231,6 +232,46 @@ func TestExtractTarGz_WithPrefix_MultiplePatterns(t *testing.T) {
 		assert.Equal(t, "new app config", resultFiles["app.config"])
 		assert.Equal(t, "database", resultFiles["data.db"], "data.db preserved")
 		assert.NotContains(t, resultFiles, "app.settings", "app.settings should be removed")
+	})
+}
+
+func TestExtractTarGz_Context(t *testing.T) {
+	t.Run("canceled", func(t *testing.T) {
+		// Setup: Create an empty directory
+		tmpDir := t.TempDir()
+
+		// Create archive
+		archiveFiles := map[string]string{
+			"file1.txt": "content1",
+			"file2.txt": "content2",
+		}
+		archive := createTestTarGz(t, archiveFiles)
+
+		// Extract into empty directory
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		err := installer.ExtractTarGz(ctx, log.NewNopLogger(), "test", tmpDir, "", archive)
+		require.Error(t, err)
+		assert.IsType(t, err, context.Canceled)
+	})
+
+	t.Run("timed out", func(t *testing.T) {
+		// Setup: Create an empty directory
+		tmpDir := t.TempDir()
+
+		// Create archive
+		archiveFiles := map[string]string{
+			"file1.txt": "content1",
+			"file2.txt": "content2",
+		}
+		archive := createTestTarGz(t, archiveFiles)
+
+		// Extract into empty directory
+		ctx, cancel := context.WithTimeout(context.Background(), 1)
+		cancel()
+		err := installer.ExtractTarGz(ctx, log.NewNopLogger(), "test", tmpDir, "", archive)
+		require.Error(t, err)
+		assert.IsType(t, err, context.DeadlineExceeded)
 	})
 }
 

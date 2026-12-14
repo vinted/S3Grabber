@@ -55,7 +55,7 @@ func removeContentsWithPrefix(dir string, prefix string) error {
 // https://stackoverflow.com/questions/57639648/how-to-decompress-tar-gz-file-in-go.
 // Clears out dir before extracting. If replacePrefix is specified, only files
 // matching that prefix are removed from dir, allowing partial updates.
-func ExtractTarGz(l log.Logger, uniqueName string, dir string, replacePrefix string, gzipStream io.Reader) error {
+func ExtractTarGz(ctx context.Context, l log.Logger, uniqueName string, dir string, replacePrefix string, gzipStream io.Reader) error {
 	tmpDir, err := os.MkdirTemp("", uniqueName)
 	if err != nil {
 		return fmt.Errorf("creating temp dir: %w", err)
@@ -74,6 +74,9 @@ func ExtractTarGz(l log.Logger, uniqueName string, dir string, replacePrefix str
 	tarReader := tar.NewReader(uncompressedStream)
 
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		header, err := tarReader.Next()
 
 		if err == io.EOF {
@@ -366,7 +369,7 @@ func (e *archiveExtracter) extractFiles(ctx context.Context, bucketIndex int) (b
 	defer rc.Close()
 
 	// Extract into given path.
-	if err := ExtractTarGz(e.logger, e.name, e.installInto, e.replacePrefix, rc); err != nil {
+	if err := ExtractTarGz(ctx, e.logger, e.name, e.installInto, e.replacePrefix, rc); err != nil {
 		return true, fmt.Errorf("extracting %s: %w", e.bucketPath, err)
 	}
 

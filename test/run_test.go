@@ -57,7 +57,7 @@ func TestS3GrabberMain(t *testing.T) {
 				File:     &archiveFilename,
 				Path:     tmpDirArchive,
 				Commands: []string{fmt.Sprintf("echo foobar > %s", filepath.Join(tmpDirArchive, "somefile"))},
-				Timeout:  5 * time.Second,
+				Timeouts: cfg.TimeoutConfig{Global: 5 * time.Second},
 				Shell:    "/bin/sh",
 			},
 			"testing_dir": {
@@ -65,7 +65,7 @@ func TestS3GrabberMain(t *testing.T) {
 				Dir:           &dirName,
 				Path:          tmpDirDir,
 				Commands:      []string{fmt.Sprintf("echo foobar > %s", filepath.Join(tmpDirDir, "some_dir_file"))},
-				Timeout:       5 * time.Second,
+				Timeouts:      cfg.TimeoutConfig{Global: 5 * time.Second},
 				Shell:         "/bin/sh",
 				ReplacePrefix: &dirPrefix,
 			},

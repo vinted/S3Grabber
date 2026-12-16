@@ -133,9 +133,50 @@ grabbers:
 					"fff": {Host: "foo.bar", AccessKey: "aabb", SecretKey: "bbaa", Bucket: "test"},
 				},
 				Grabbers: map[string]GrabberConfig{
-					"bbb":          {Buckets: []string{"aaa"}, File: &filename, Path: "/etc/prometheus/rules", Commands: []string{"kill -HUP $(pidof prometheus)"}, Timeout: 5 * time.Second, Shell: "/bin/sh"},
-					"file_grabber": {Buckets: []string{"fff"}, File: &filename, Path: "/etc/prometheus/rules", Commands: []string{"kill -HUP $(pidof prometheus)"}, Timeout: 5 * time.Second, Shell: "/bin/sh"},
-					"dir_grabber":  {Buckets: []string{"fff"}, Dir: &dirname, Path: "/etc/prometheus/rules", Commands: []string{"kill -HUP $(pidof prometheus)"}, Timeout: 5 * time.Second, Shell: "/bin/sh"},
+					"bbb":          {Buckets: []string{"aaa"}, File: &filename, Path: "/etc/prometheus/rules", Commands: []string{"kill -HUP $(pidof prometheus)"}, Timeouts: TimeoutConfig{Global: 5 * time.Second}, Shell: "/bin/sh"},
+					"file_grabber": {Buckets: []string{"fff"}, File: &filename, Path: "/etc/prometheus/rules", Commands: []string{"kill -HUP $(pidof prometheus)"}, Timeouts: TimeoutConfig{Global: 5 * time.Second}, Shell: "/bin/sh"},
+					"dir_grabber":  {Buckets: []string{"fff"}, Dir: &dirname, Path: "/etc/prometheus/rules", Commands: []string{"kill -HUP $(pidof prometheus)"}, Timeouts: TimeoutConfig{Global: 5 * time.Second}, Shell: "/bin/sh"},
+				},
+			},
+		},
+		{
+			name: "timeout stresstest",
+			fileContent: map[string]string{
+				"test.yml": `---
+buckets:
+  fff:
+    host: foo.bar
+    access_key: aabb
+    secret_key: bbaa
+    bucket: test
+grabbers:
+  file_grabber:
+    shell: "/bin/sh"
+    buckets:
+      - fff
+    file: "alerting_rules.tar.gz"
+    timeouts:
+      global: "17s"
+      checklastmodtime: "1s"
+      checkmissingfiles: "1s"
+      extractfiles: "10s"
+      runcommands: "5s"
+    path: "/etc/prometheus/rules"
+  dir_grabber:
+    shell: "/bin/sh"
+    buckets:
+      - fff
+    dir: "slos"
+    timeout: "10s"
+    path: "/etc/prometheus/rules"`,
+			},
+			expectedCfg: GlobalConfig{
+				Buckets: map[string]BucketConfig{
+					"fff": {Host: "foo.bar", AccessKey: "aabb", SecretKey: "bbaa", Bucket: "test"},
+				},
+				Grabbers: map[string]GrabberConfig{
+					"file_grabber": {Buckets: []string{"fff"}, File: &filename, Path: "/etc/prometheus/rules", Timeouts: TimeoutConfig{Global: 17 * time.Second, CheckLastModTime: time.Second, CheckMissingFiles: time.Second, ExtractFiles: 10 * time.Second, RunCommands: 5 * time.Second}, Shell: "/bin/sh"},
+					"dir_grabber":  {Buckets: []string{"fff"}, Dir: &dirname, Path: "/etc/prometheus/rules", Timeout: 10 * time.Second, Timeouts: TimeoutConfig{Global: 10 * time.Second}, Shell: "/bin/sh"},
 				},
 			},
 		},

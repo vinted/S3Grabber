@@ -21,6 +21,7 @@ import (
 	"github.com/hashicorp/go-multierror"
 	cp "github.com/otiai10/copy"
 
+	"github.com/vinted/S3Grabber/internal/cfg"
 	"github.com/vinted/S3Grabber/internal/downloader"
 )
 
@@ -135,7 +136,7 @@ type Installer struct {
 	bm       *downloader.BucketManager
 	shellCmd string
 	logger   log.Logger
-	timeout  time.Duration
+	timeouts cfg.TimeoutConfig
 
 	extracter extracter
 }
@@ -146,7 +147,7 @@ type extracter interface {
 	checkMissingFiles(ctx context.Context) ([]string, error)
 }
 
-func NewArchiveInstaller(name string, bm *downloader.BucketManager, commands []string, bucketPath, installInto string, shellCmd string, timeout time.Duration, replacePrefix string, logger log.Logger) *Installer {
+func NewArchiveInstaller(name string, bm *downloader.BucketManager, commands []string, bucketPath, installInto string, shellCmd string, timeouts cfg.TimeoutConfig, replacePrefix string, logger log.Logger) *Installer {
 	extracter := &archiveExtracter{
 		bucketPath:    bucketPath,
 		bm:            bm,
@@ -155,10 +156,10 @@ func NewArchiveInstaller(name string, bm *downloader.BucketManager, commands []s
 		installInto:   installInto,
 		replacePrefix: replacePrefix,
 	}
-	return newInstaller(name, bm, commands, bucketPath, installInto, shellCmd, timeout, logger, extracter)
+	return newInstaller(name, bm, commands, bucketPath, installInto, shellCmd, timeouts, logger, extracter)
 }
 
-func NewDirectoryInstaller(name string, bm *downloader.BucketManager, commands []string, bucketPath, installInto string, shellCmd string, timeout time.Duration, replacePrefix string, logger log.Logger) *Installer {
+func NewDirectoryInstaller(name string, bm *downloader.BucketManager, commands []string, bucketPath, installInto string, shellCmd string, timeouts cfg.TimeoutConfig, replacePrefix string, logger log.Logger) *Installer {
 	extracter := &directoryExtracter{
 		bucketPrefix:  bucketPath,
 		bm:            bm,
@@ -167,10 +168,10 @@ func NewDirectoryInstaller(name string, bm *downloader.BucketManager, commands [
 		installInto:   installInto,
 		replacePrefix: replacePrefix,
 	}
-	return newInstaller(name, bm, commands, bucketPath, installInto, shellCmd, timeout, logger, extracter)
+	return newInstaller(name, bm, commands, bucketPath, installInto, shellCmd, timeouts, logger, extracter)
 }
 
-func newInstaller(name string, bm *downloader.BucketManager, commands []string, bucketPath, installInto string, shellCmd string, timeout time.Duration, logger log.Logger, extracter extracter) *Installer {
+func newInstaller(name string, bm *downloader.BucketManager, commands []string, bucketPath, installInto string, shellCmd string, timeouts cfg.TimeoutConfig, logger log.Logger, extracter extracter) *Installer {
 	return &Installer{
 		bm:                      bm,
 		lastModTimeByObjectPath: make(map[string]time.Time),
@@ -179,13 +180,13 @@ func newInstaller(name string, bm *downloader.BucketManager, commands []string, 
 		bucketPath:              bucketPath,
 		shellCmd:                shellCmd,
 		logger:                  log.With(logger, "name", name),
-		timeout:                 timeout,
+		timeouts:                timeouts,
 		extracter:               extracter,
 	}
 }
 
 func (i *Installer) GetTimeout() time.Duration {
-	return i.timeout
+	return i.timeouts.Global
 }
 
 func IsEmptyDir(dir string) (bool, error) {
@@ -207,6 +208,13 @@ type installStats struct {
 	missingFilesCheck time.Duration
 	extractFiles      time.Duration
 	runCommands       time.Duration
+}
+
+func contextWithTimeoutIfSet(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if timeout == 0 {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, timeout)
 }
 
 func (i *Installer) Install(ctx context.Context) (attemptedInstall bool, rerr error) {
@@ -240,8 +248,10 @@ func (i *Installer) Install(ctx context.Context) (attemptedInstall bool, rerr er
 		doInstall = true
 	}
 
+	mctx, cancel := contextWithTimeoutIfSet(ctx, i.timeouts.CheckLastModTime)
+	defer cancel()
 	start := time.Now()
-	bucketIndex, err := i.checkLastModTime(ctx, i.installInto)
+	bucketIndex, err := i.checkLastModTime(mctx, i.installInto)
 	stats.lastModTime = time.Since(start)
 
 	if err != nil && !errors.Is(err, ErrNoUpdate) {
@@ -252,8 +262,10 @@ func (i *Installer) Install(ctx context.Context) (attemptedInstall bool, rerr er
 
 	// If we are not going to install, check if there are files that are present locally but missing remotely in any of the buckets and remove them
 	if !doInstall {
+		cctx, ccancel := contextWithTimeoutIfSet(ctx, i.timeouts.CheckMissingFiles)
+		defer ccancel()
 		start = time.Now()
-		missingLocalFiles, err := i.extracter.checkMissingFiles(ctx)
+		missingLocalFiles, err := i.extracter.checkMissingFiles(cctx)
 		stats.missingFilesCheck = time.Since(start)
 
 		if err != nil {
@@ -277,20 +289,24 @@ func (i *Installer) Install(ctx context.Context) (attemptedInstall bool, rerr er
 		return false, nil
 	}
 
+	ectx, cancel := contextWithTimeoutIfSet(ctx, i.timeouts.ExtractFiles)
+	defer cancel()
 	start = time.Now()
-	attempted, err := i.extracter.extractFiles(ctx, bucketIndex)
+	attempted, err := i.extracter.extractFiles(ectx, bucketIndex)
 	stats.extractFiles = time.Since(start)
 
 	if err != nil {
 		return attempted, fmt.Errorf("extracting files: %w", err)
 	}
 
+	xctx, cancel := contextWithTimeoutIfSet(ctx, i.timeouts.RunCommands)
+	defer cancel()
 	start = time.Now()
 	// Execute each command one by one.
 	for _, cmd := range i.commands {
 		var stdout bytes.Buffer
 		var stderr bytes.Buffer
-		cmd := exec.CommandContext(ctx, i.shellCmd, "-c", cmd)
+		cmd := exec.CommandContext(xctx, i.shellCmd, "-c", cmd)
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
 		err := cmd.Run()

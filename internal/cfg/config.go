@@ -43,6 +43,14 @@ type BucketConfig struct {
 	CustomHostHeader string `yaml:"custom_host_header"`
 }
 
+type TimeoutConfig struct {
+	Global            time.Duration
+	CheckLastModTime  time.Duration
+	CheckMissingFiles time.Duration
+	ExtractFiles      time.Duration
+	RunCommands       time.Duration
+}
+
 type GrabberConfig struct {
 	Buckets       []string
 	File          *string
@@ -50,6 +58,7 @@ type GrabberConfig struct {
 	Path          string
 	Commands      []string
 	Timeout       time.Duration
+	Timeouts      TimeoutConfig
 	Shell         string
 	ReplacePrefix *string `yaml:"replace_prefix"`
 }
@@ -80,8 +89,11 @@ func (gc *GlobalConfig) Merge(other *GlobalConfig) error {
 		if grabberCfg.Shell == "" {
 			grabberCfg.Shell = "/bin/sh"
 		}
-		if grabberCfg.Timeout == 0 {
-			grabberCfg.Timeout = 5 * time.Second
+		if grabberCfg.Timeouts.Global == 0 {
+			grabberCfg.Timeouts.Global = 5 * time.Second
+		}
+		if grabberCfg.Timeout != 0 {
+			grabberCfg.Timeouts.Global = grabberCfg.Timeout
 		}
 		gc.Grabbers[grabberName] = grabberCfg
 	}

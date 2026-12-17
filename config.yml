@@ -9,6 +9,11 @@ grabbers:
   alerting_rules:
     shell: "/bin/sh"
     timeout: 5s # Max duration for this grabber.
+    timeouts:
+      check_last_modtime: 5s
+      check_missing_files: 5s
+      extract_files: 60s
+      run_commands: 10s
     buckets:
       - lithuania
     file: "alerting_rules.tar.gz"
